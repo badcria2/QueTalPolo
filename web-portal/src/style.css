@@ -369,6 +369,22 @@ input::placeholder {
   gap: 12px;
 }
 
+.pricing-panel {
+  margin: 18px 0;
+  padding: 15px;
+  border: 1px solid #e8dfc7;
+  border-radius: 12px;
+  background: #fffdf8;
+}
+
+.pricing-panel h2 {
+  margin-bottom: 7px;
+}
+
+.pricing-panel .muted {
+  margin-bottom: 13px;
+}
+
 .line-card {
   padding: 16px;
   border: 1px solid var(--line);
@@ -397,6 +413,69 @@ input::placeholder {
   border: 1px dashed #d9e0e9;
   border-radius: 10px;
   background: white;
+}
+
+.price-suggestion {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 13px;
+  border: 1px solid #cfe7d9;
+  border-radius: 11px;
+  background: #f5fbf7;
+}
+
+.price-suggestion.pending {
+  border-color: #eadcae;
+  background: #fffaf0;
+}
+
+.price-suggestion.pending span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.price-suggestion-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #355545;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.price-suggestion-heading strong {
+  color: var(--success);
+  font-size: 22px;
+  white-space: nowrap;
+}
+
+.price-breakdown {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.price-breakdown span {
+  display: flex;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid #e3ebe5;
+  border-radius: 8px;
+  background: white;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.price-breakdown b {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.price-suggestion .button {
+  justify-self: start;
 }
 
 .actions {
@@ -579,6 +658,10 @@ tbody tr:last-child td {
   .principle-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .price-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 480px) {
@@ -637,5 +720,14 @@ tbody tr:last-child td {
 
   .actions .button {
     flex: 1 1 100%;
+  }
+
+  .price-breakdown span {
+    display: grid;
+    gap: 3px;
+  }
+
+  .price-suggestion-heading strong {
+    font-size: 19px;
   }
 }

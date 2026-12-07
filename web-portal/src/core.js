@@ -24,6 +24,17 @@ export const dtfSizeReference = [
   { size: 'L', width: 30, height: 38 },
 ];
 
+export const defaultPricingSettings = Object.freeze({
+  dtfMeterCost: '18',
+  rollWidth: '58',
+  wastePercent: '3',
+  commissionPercent: '3.5',
+  marginPercent: '40',
+  laborCost: '0',
+  packagingCost: '0',
+  otherCost: '0',
+});
+
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
     '&': '&amp;',
@@ -32,6 +43,72 @@ export function escapeHtml(value) {
     '"': '&quot;',
     "'": '&#39;',
   })[character]);
+}
+
+export function calculateSuggestedPrice(line, settings = defaultPricingSettings) {
+  const invalid = (message) => ({ valid: false, message });
+  const values = {};
+  const fields = {
+    poloCost: 'costo base del polo',
+    dtfMeterCost: 'costo del metro DTF',
+    rollWidth: 'ancho del rollo DTF',
+    wastePercent: 'porcentaje de merma',
+    commissionPercent: 'comisión e impuesto',
+    marginPercent: 'margen',
+    laborCost: 'mano de obra',
+    packagingCost: 'empaque',
+    otherCost: 'otros costos',
+  };
+
+  for (const [field, label] of Object.entries(fields)) {
+    const raw = String(field === 'poloCost' ? line.poloCost : settings[field] ?? '').trim();
+    if (!raw) return invalid(`Ingresa el ${label} para calcular el precio sugerido.`);
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+      return invalid(`El ${label} debe ser un número válido igual o mayor a cero.`);
+    }
+    values[field] = value;
+  }
+
+  if (values.rollWidth <= 0) {
+    return invalid('El ancho del rollo DTF debe ser mayor a cero.');
+  }
+  if (values.marginPercent + values.commissionPercent >= 100) {
+    return invalid('El margen y la comisión/impuesto deben sumar menos de 100%.');
+  }
+
+  let totalDesignArea = 0;
+  const designs = Array.isArray(line.designs) ? line.designs : [];
+  for (const [index, design] of designs.entries()) {
+    const width = Number(design.width);
+    const height = Number(design.height);
+    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+      return invalid(`Completa ancho y alto válidos para el diseño ${index + 1}.`);
+    }
+    totalDesignArea += width * height;
+  }
+
+  const dtfCost = totalDesignArea
+    * values.dtfMeterCost / (values.rollWidth * 100)
+    * (1 + values.wastePercent / 100);
+  const unitCost = values.poloCost + dtfCost + values.laborCost + values.packagingCost + values.otherCost;
+  const margin = values.marginPercent / 100;
+  const commissionRate = values.commissionPercent / 100;
+  const unitPrice = Math.ceil((unitCost / (1 - margin - commissionRate) - 1e-9) * 10) / 10;
+  const commission = unitPrice * commissionRate;
+
+  return {
+    valid: true,
+    poloCost: values.poloCost,
+    dtfCost,
+    laborCost: values.laborCost,
+    packagingCost: values.packagingCost,
+    otherCost: values.otherCost,
+    unitCost,
+    unitPrice,
+    commission,
+    profit: unitPrice - commission - unitCost,
+  };
 }
 
 export function normalizeLines(lines) {

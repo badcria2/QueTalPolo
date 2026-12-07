@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import {
+  calculateSuggestedPrice,
+  defaultPricingSettings,
   dtfSizeReference,
   escapeHtml,
   formatMoney,
@@ -18,6 +20,7 @@ let authClient;
 let activeView = 'quotes';
 let selectedCut = 'Normal';
 let selectedSize = 'M';
+let pricingSettings = { ...defaultPricingSettings };
 let quoteDraft = newDraft('quotes');
 let saleDraft = newDraft('quickSales');
 
@@ -28,7 +31,7 @@ function today() {
 }
 
 function emptyLine() {
-  return { description: '', color: '', size: '', quantity: '1', unitPrice: '', designs: [] };
+  return { description: '', color: '', size: '', quantity: '1', poloCost: '', unitPrice: '', designs: [] };
 }
 
 function newDraft(kind) {
@@ -50,12 +53,54 @@ function setMessage(element, message, type = '') {
 function showLogin(message = '') {
   quoteDraft = newDraft('quotes');
   saleDraft = newDraft('quickSales');
+  pricingSettings = { ...defaultPricingSettings };
   activeView = 'quotes';
   $('#signedInEmail').textContent = '';
   $('#configView').hidden = true;
   $('#portalView').hidden = true;
   $('#authView').hidden = false;
   setMessage($('#authMessage'), message, message ? 'error' : '');
+}
+
+const pricingFields = [
+  ['dtfMeterCost', 'Costo DTF por metro (S/)', '0.01', '0'],
+  ['rollWidth', 'Ancho del rollo DTF (cm)', '0.1', '0.1'],
+  ['wastePercent', 'Merma (%)', '0.1', '0'],
+  ['commissionPercent', 'Comisión e impuesto (%)', '0.1', '0'],
+  ['marginPercent', 'Margen (%)', '0.1', '0'],
+  ['laborCost', 'Mano de obra por polo (S/)', '0.01', '0'],
+  ['packagingCost', 'Empaque por polo (S/)', '0.01', '0'],
+  ['otherCost', 'Otros costos por polo (S/)', '0.01', '0'],
+];
+
+function renderPricingSettings(settings) {
+  return `<div class="pricing-panel">
+    <h2>Cálculo del precio sugerido</h2>
+    <p class="muted">Valores iniciales basados en la configuración base de escritorio. Verifica y ajusta tus costos: este portal no los sincroniza con el inventario.</p>
+    <div class="form-grid">${pricingFields.map(([key, label, step, min]) => `<label>${label}<input class="pricing-field" data-pricing="${key}" type="number" min="${min}" step="${step}" value="${escapeHtml(settings[key])}" required></label>`).join('')}</div>
+  </div>`;
+}
+
+function renderPriceSuggestion(line, index) {
+  const result = calculateSuggestedPrice(line, pricingSettings);
+  if (!result.valid) {
+    return `<div class="price-suggestion pending" aria-live="polite"><b>Precio sugerido pendiente</b><span>${escapeHtml(result.message)}</span></div>`;
+  }
+
+  return `<div class="price-suggestion" aria-live="polite">
+    <div class="price-suggestion-heading"><span>Precio sugerido por polo</span><strong>${formatMoney(result.unitPrice)}</strong></div>
+    <div class="price-breakdown">
+      <span>Costo del polo <b>${formatMoney(result.poloCost)}</b></span>
+      <span>DTF con merma <b>${formatMoney(result.dtfCost)}</b></span>
+      <span>Mano de obra <b>${formatMoney(result.laborCost)}</b></span>
+      <span>Empaque <b>${formatMoney(result.packagingCost)}</b></span>
+      <span>Otros costos <b>${formatMoney(result.otherCost)}</b></span>
+      <span>Costo unitario <b>${formatMoney(result.unitCost)}</b></span>
+      <span>Comisión e impuesto <b>${formatMoney(result.commission)}</b></span>
+      <span>Ganancia estimada <b>${formatMoney(result.profit)}</b></span>
+    </div>
+    <button class="button subtle" type="button" data-action="applySuggestedPrice" data-line="${index}">Usar precio sugerido</button>
+  </div>`;
 }
 
 function showPortal(user) {
@@ -85,10 +130,12 @@ function makeLineCard(line, index) {
       <label>Color<input class="line-color" value="${escapeHtml(line.color)}" placeholder="Negro"></label>
       <label>Talla<input class="line-size" value="${escapeHtml(line.size)}" placeholder="M"></label>
       <label>Cantidad<input class="line-quantity" type="number" min="1" step="1" value="${escapeHtml(line.quantity)}" required></label>
+      <label>Costo base del polo (S/)<input class="line-cost" type="number" min="0" step="0.01" value="${escapeHtml(line.poloCost)}" placeholder="Ej. 18.00"></label>
       <label>Precio unitario (S/)<input class="line-price" type="number" min="0" step="0.01" value="${escapeHtml(line.unitPrice)}" required></label>
     </div>
     <div class="design-heading"><b>Diseños DTF</b><button class="button subtle" type="button" data-action="addDesign" data-line="${index}">Agregar diseño</button></div>
     ${line.designs.map((design, designIndex) => makeDesignCard(design, index, designIndex)).join('')}
+    ${renderPriceSuggestion(line, index)}
   </article>`;
 }
 
@@ -99,7 +146,7 @@ function renderEntryView(kind) {
   return `<section class="panel">
     <div class="section-title"><div><p class="eyebrow">${isQuote ? 'Propuesta comercial' : 'Comprobante interno'}</p><h1>${title}</h1></div><span class="manual-badge">Ingreso manual · sin inventario</span></div>
     <p class="muted">${isQuote
-      ? 'Completa los datos y precios manualmente. El portal no consulta ni comparte existencias o costos.'
+      ? 'Ingresa el costo base y las medidas DTF para obtener un precio sugerido. El portal no consulta el inventario.'
       : 'Genera un comprobante PDF manual. No registra ventas ni modifica existencias del sistema de escritorio.'}</p>
     <form id="${kind}Form" novalidate>
       <div class="form-grid header-fields">
@@ -109,6 +156,7 @@ function renderEntryView(kind) {
           ? '<label>Vigencia (días)<input class="header-validity" type="number" min="1" step="1" value="' + escapeHtml(draft.validity) + '" required></label>'
           : `<label>Estado de pago<select class="header-payment">${['Pendiente', 'Pagado'].map(status => `<option ${status === draft.payment ? 'selected' : ''}>${status}</option>`).join('')}</select></label>`}
       </div>
+      ${renderPricingSettings(pricingSettings)}
       <div class="line-list">${draft.lines.map(makeLineCard).join('')}</div>
       <div class="actions">
         <button class="button secondary" type="button" data-action="addLine" data-kind="${kind}">Agregar producto</button>
@@ -116,13 +164,17 @@ function renderEntryView(kind) {
       </div>
     </form>
   </section>
-  <aside class="notice"><b>Privacidad:</b> los datos del documento solo se usan en esta sesión y en el PDF que generes. No hay catálogo, historial compartido, costos ni conexión al inventario.</aside>`;
+  <aside class="notice"><b>Privacidad:</b> los datos y costos ingresados solo se calculan en esta sesión. No hay catálogo, historial compartido ni conexión al inventario; el PDF muestra precios de venta, no el desglose de costos.</aside>`;
 }
 
 function readForm(kind) {
   const isQuote = kind === 'quotes';
   const form = $(`#${kind}Form`);
   const draft = isQuote ? quoteDraft : saleDraft;
+  pricingSettings = {
+    ...defaultPricingSettings,
+    ...Object.fromEntries($$('.pricing-field', form).map((field) => [field.dataset.pricing, field.value])),
+  };
   draft.client = $('.header-client', form).value.trim();
   draft.date = $('.header-date', form).value;
   if (isQuote) draft.validity = $('.header-validity', form).value;
@@ -132,6 +184,7 @@ function readForm(kind) {
     color: $('.line-color', card).value,
     size: $('.line-size', card).value,
     quantity: $('.line-quantity', card).value,
+    poloCost: $('.line-cost', card).value,
     unitPrice: $('.line-price', card).value,
     designs: $$('.design-card', card).map((design) => ({
       name: $('.design-name', design).value,
@@ -140,6 +193,17 @@ function readForm(kind) {
     })),
   }));
   return draft;
+}
+
+function refreshPriceSuggestions(kind, target) {
+  const draft = readForm(kind);
+  const form = $(`#${kind}Form`);
+  const changedLine = target.closest('.line-card');
+  const cards = changedLine ? [changedLine] : $$('.line-card', form);
+  cards.forEach((card) => {
+    const index = Number(card.dataset.lineCard);
+    $('.price-suggestion', card).outerHTML = renderPriceSuggestion(draft.lines[index], index);
+  });
 }
 
 function validateHeader(draft, kind) {
@@ -192,7 +256,7 @@ function generateQuote() {
       <div class="meta"><span><b>Cliente:</b> ${escapeHtml(draft.client)}</span><span><b>Fecha:</b> ${escapeHtml(draft.date)}</span><span><b>Vigencia:</b> ${Number(draft.validity)} días</span></div>
       <h2>Detalle de la propuesta</h2><table><thead><tr><th>#</th><th>Producto / diseño</th><th class="number">Cantidad</th><th class="number">Precio unitario</th><th class="number">Importe</th></tr></thead><tbody>${documentLineRows(lines)}</tbody></table>
       <div class="meta"><span><b>Unidades:</b> ${summary.quantity}</span><span><b>Total:</b> ${formatMoney(summary.total)}</span></div>
-      <p class="note">Esta propuesta se preparó con los productos, precios y detalles ingresados manualmente. Está sujeta a confirmación del diseño y disponibilidad antes de producir.</p>
+      <p class="note">Esta propuesta se preparó con los productos, costos, diseños y parámetros ingresados para calcular los precios. Está sujeta a confirmación del diseño y disponibilidad antes de producir.</p>
       <footer>Pedidos y consultas · WhatsApp ${businessPhone}</footer>`;
     printDocument(`Cotización · ${draft.client}`, content);
     setMessage($('#appMessage'), 'Cotización lista para imprimir o guardar como PDF.', 'success');
@@ -324,6 +388,22 @@ function handleAction(event) {
     renderView();
     return;
   }
+  if (action === 'applySuggestedPrice') {
+    const kind = activeView;
+    const draft = readForm(kind);
+    const index = Number(button.dataset.line);
+    const line = draft.lines[index];
+    if (!line) return;
+    const result = calculateSuggestedPrice(line, pricingSettings);
+    if (!result.valid) {
+      setMessage($('#appMessage'), result.message, 'error');
+      return;
+    }
+    line.unitPrice = String(result.unitPrice);
+    renderView();
+    setMessage($('#appMessage'), `Se aplicó el precio sugerido de ${formatMoney(result.unitPrice)}.`, 'success');
+    return;
+  }
   if (['addLine', 'removeLine', 'addDesign', 'removeDesign'].includes(action)) {
     const kind = button.dataset.kind || (activeView === 'quickSales' ? 'quickSales' : 'quotes');
     changeLineCollection(kind, action, Number(button.dataset.line), Number(button.dataset.design));
@@ -388,6 +468,12 @@ $('#portalView').addEventListener('click', (event) => {
     return;
   }
   handleAction(event);
+});
+
+$('#portalView').addEventListener('input', (event) => {
+  if (!['quotes', 'quickSales'].includes(activeView)) return;
+  if (!event.target.matches('.pricing-field, .line-cost, .design-width, .design-height')) return;
+  refreshPriceSuggestions(activeView, event.target);
 });
 
 initialize();

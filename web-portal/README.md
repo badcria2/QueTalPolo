@@ -5,10 +5,13 @@ Portal independiente para que el personal prepare cotizaciones y comprobantes r�
 ## Alcance y privacidad
 
 - Incluye Cotizaciones, Venta rápida y Preview.
-- Productos, colores, tallas, cantidades y precios se ingresan manualmente.
+- Productos, colores, tallas, cantidades y costo base de cada polo se ingresan manualmente.
+- La calculadora muestra un precio sugerido por polo y desglose de costos para Cotizaciones y Venta rápida. Usa la misma fórmula de escritorio: costo del polo + DTF por área con merma + mano de obra/empaque/otros; aplica margen y comisión/impuesto y redondea hacia arriba a S/ 0.10. El vendedor puede aplicar el sugerido o escribir otro precio.
+- Los parámetros iniciales son DTF S/ 18 por metro, rollo de 58 cm, merma 3%, comisión/impuesto 3.5%, margen 40% y costos adicionales S/ 0. Son valores base editables, no se sincronizan con los ajustes actuales ni con el inventario de escritorio.
 - Cotizaciones y comprobantes se generan en el navegador para imprimir o guardar como PDF. No se guarda historial ni se envían esos datos a una base de datos.
+- Los costos y borradores existen solo en la sesión actual del navegador; no se guardan en el servidor.
 - Venta rápida genera un comprobante interno; no registra una venta ni descuenta existencias.
-- El portal no contiene catálogo, costos, niveles de stock, credenciales de servicio ni acceso a la app Electron.
+- El portal no contiene catálogo, costos guardados, niveles de stock, credenciales de servicio ni acceso a la app Electron.
 - El acceso del personal usa Supabase Auth. Crea cuentas desde el panel de Supabase y desactiva el registro público.
 
 ## Preparar Supabase Auth
