@@ -1,17 +1,15 @@
 # Que tal Polo — portal web privado
 
-Portal independiente para que el personal prepare cotizaciones y comprobantes rápidos desde Vercel. No reutiliza ni importa la base SQLite del programa de escritorio.
+Portal independiente para que el personal prepare cotizaciones desde Vercel. No reutiliza ni importa la base SQLite del programa de escritorio.
 
 ## Alcance y privacidad
 
-- Incluye Cotizaciones, Venta rápida y Preview.
-- Productos, colores, tallas, cantidades y costo base de cada polo se ingresan manualmente.
-- La calculadora muestra un precio sugerido por polo y desglose de costos para Cotizaciones y Venta rápida. Usa la misma fórmula de escritorio: costo del polo + DTF por área con merma + mano de obra/empaque/otros; aplica margen y comisión/impuesto y redondea hacia arriba a S/ 0.10. El vendedor puede aplicar el sugerido o escribir otro precio.
-- Los parámetros iniciales son DTF S/ 18 por metro, rollo de 58 cm, merma 3%, comisión/impuesto 3.5%, margen 40% y costos adicionales S/ 0. Son valores base editables, no se sincronizan con los ajustes actuales ni con el inventario de escritorio.
-- Cotizaciones y comprobantes se generan en el navegador para imprimir o guardar como PDF. No se guarda historial ni se envían esos datos a una base de datos.
-- Los costos y borradores existen solo en la sesión actual del navegador; no se guardan en el servidor.
-- Venta rápida genera un comprobante interno; no registra una venta ni descuenta existencias.
-- El portal no contiene catálogo, costos guardados, niveles de stock, credenciales de servicio ni acceso a la app Electron.
+- Incluye Cotizaciones y Preview. No incluye Venta rápida ni registra ventas; las ventas permanecen en la aplicación local.
+- Las variantes de cotización se leen de `quote_catalog`, con solo modelo, gramaje, corte, color, talla y costo. Stock y precio del inventario no se importan ni se consultan.
+- El precio sugerido usa costo del polo + DTF por área con merma + mano de obra/empaque/otros; aplica margen y comisión/impuesto y redondea hacia arriba a S/ 0.10. El vendedor puede aplicar el sugerido o editar el precio de venta.
+- Los parámetros de cálculo se leen de `quote_pricing_settings`; no se fijan en el JavaScript del portal.
+- Los usuarios autenticados pueden leer el catálogo y los parámetros para consultar el desglose. RLS no concede escritura a los vendedores; el administrador carga/actualiza los datos desde Supabase.
+- Cotizaciones se generan en el navegador para imprimir o guardar como PDF. No se guarda historial ni se envían borradores a una base de datos; el PDF muestra precios de venta, no el desglose.
 - El acceso del personal usa Supabase Auth. Crea cuentas desde el panel de Supabase y desactiva el registro público.
 
 ## Preparar Supabase Auth
@@ -20,8 +18,11 @@ Portal independiente para que el personal prepare cotizaciones y comprobantes r�
 2. En **Authentication → Providers → Email**, permite inicio con correo y contraseña y desactiva los registros públicos.
 3. En **Authentication → Users**, crea una cuenta individual para cada persona autorizada.
 4. Copia la Project URL y la clave pública `anon`/publishable. Nunca uses ni publiques `service_role`.
+5. Ejecuta `supabase/quote-catalog.sql` en el SQL Editor para crear las tablas con acceso de solo lectura para usuarios autenticados.
+6. Agrega una fila con `id = 1` a `quote_pricing_settings`, con los parámetros vigentes de cálculo.
+7. Importa a `quote_catalog` un CSV con estas columnas: `modelo`, `gramaje`, `corte`, `color`, `talla`, `costo`. No incluyas `stock`, `precio` ni ventas.
 
-No hace falta crear tablas o base de datos para guardar cotizaciones: la opción elegida es solo PDF.
+La clave única considera modelo, gramaje, corte, color y talla, sin distinguir mayúsculas/minúsculas. Corrige cualquier variante duplicada antes de importarla. La configuración SQL no incluye filas de costos.
 
 ## Ejecutar localmente
 
@@ -49,7 +50,7 @@ npm run build
 npx vercel --prod
 ```
 
-El proyecto incluye encabezados de seguridad en `vercel.json`. La clave pública de Supabase se usa únicamente para Auth; el portal no invoca la base de datos.
+El proyecto incluye encabezados de seguridad en `vercel.json`. El portal usa la clave pública de Supabase para Auth y consultas de solo lectura con RLS; nunca incorpora una clave `service_role` ni datos de costos en el bundle.
 
 ## Pruebas
 

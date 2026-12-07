@@ -1,11 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   calculateSuggestedPrice,
-  defaultPricingSettings,
   dtfSizeReference,
   escapeHtml,
   formatMoney,
+  formatVariantLabel,
   garmentMeasurements,
+  normalizePricingSettings,
+  normalizeQuoteCatalog,
   normalizeLines,
   summarizeLines,
 } from './core.js';
@@ -20,9 +22,13 @@ let authClient;
 let activeView = 'quotes';
 let selectedCut = 'Normal';
 let selectedSize = 'M';
-let pricingSettings = { ...defaultPricingSettings };
-let quoteDraft = newDraft('quotes');
-let saleDraft = newDraft('quickSales');
+let pricingSettings = null;
+let quoteCatalog = [];
+let quoteDraft = newDraft();
+let activeUserId = null;
+let loadedUserId = null;
+let quoteDataPromise = null;
+let quoteDataPromiseUserId = null;
 
 function today() {
   const date = new Date();
@@ -31,17 +37,15 @@ function today() {
 }
 
 function emptyLine() {
-  return { description: '', color: '', size: '', quantity: '1', poloCost: '', unitPrice: '', designs: [] };
+  return { variantId: '', description: '', detail: '', color: '', size: '', quantity: '1', poloCost: '', unitPrice: '', designs: [] };
 }
 
-function newDraft(kind) {
+function newDraft() {
   return {
     client: '',
     date: today(),
     validity: '7',
-    payment: 'Pendiente',
     lines: [emptyLine()],
-    kind,
   };
 }
 
@@ -51,37 +55,43 @@ function setMessage(element, message, type = '') {
 }
 
 function showLogin(message = '') {
-  quoteDraft = newDraft('quotes');
-  saleDraft = newDraft('quickSales');
-  pricingSettings = { ...defaultPricingSettings };
+  quoteDraft = newDraft();
+  quoteCatalog = [];
+  pricingSettings = null;
+  activeUserId = null;
+  loadedUserId = null;
   activeView = 'quotes';
   $('#signedInEmail').textContent = '';
   $('#configView').hidden = true;
   $('#portalView').hidden = true;
   $('#authView').hidden = false;
+  $('#appContent').replaceChildren();
+  setMessage($('#appMessage'), '');
   setMessage($('#authMessage'), message, message ? 'error' : '');
 }
 
-const pricingFields = [
-  ['dtfMeterCost', 'Costo DTF por metro (S/)', '0.01', '0'],
-  ['rollWidth', 'Ancho del rollo DTF (cm)', '0.1', '0.1'],
-  ['wastePercent', 'Merma (%)', '0.1', '0'],
-  ['commissionPercent', 'Comisión e impuesto (%)', '0.1', '0'],
-  ['marginPercent', 'Margen (%)', '0.1', '0'],
-  ['laborCost', 'Mano de obra por polo (S/)', '0.01', '0'],
-  ['packagingCost', 'Empaque por polo (S/)', '0.01', '0'],
-  ['otherCost', 'Otros costos por polo (S/)', '0.01', '0'],
-];
-
 function renderPricingSettings(settings) {
+  const rows = [
+    ['Costo DTF por metro', formatMoney(settings.dtfMeterCost)],
+    ['Ancho del rollo DTF', `${settings.rollWidth} cm`],
+    ['Merma', `${settings.wastePercent}%`],
+    ['Comisión e impuesto', `${settings.commissionPercent}%`],
+    ['Margen', `${settings.marginPercent}%`],
+    ['Mano de obra por polo', formatMoney(settings.laborCost)],
+    ['Empaque por polo', formatMoney(settings.packagingCost)],
+    ['Otros costos por polo', formatMoney(settings.otherCost)],
+  ];
   return `<div class="pricing-panel">
     <h2>Cálculo del precio sugerido</h2>
-    <p class="muted">Valores iniciales basados en la configuración base de escritorio. Verifica y ajusta tus costos: este portal no los sincroniza con el inventario.</p>
-    <div class="form-grid">${pricingFields.map(([key, label, step, min]) => `<label>${label}<input class="pricing-field" data-pricing="${key}" type="number" min="${min}" step="${step}" value="${escapeHtml(settings[key])}" required></label>`).join('')}</div>
+    <p class="muted">El cálculo usa los parámetros autorizados por el administrador y el costo de la variante seleccionada.</p>
+    <div class="price-breakdown">${rows.map(([label, value]) => `<span>${label}<b>${escapeHtml(value)}</b></span>`).join('')}</div>
   </div>`;
 }
 
 function renderPriceSuggestion(line, index) {
+  if (!line.variantId) {
+    return '<div class="price-suggestion pending" aria-live="polite"><b>Precio sugerido pendiente</b><span>Selecciona una variante del catálogo para cargar su costo.</span></div>';
+  }
   const result = calculateSuggestedPrice(line, pricingSettings);
   if (!result.valid) {
     return `<div class="price-suggestion pending" aria-live="polite"><b>Precio sugerido pendiente</b><span>${escapeHtml(result.message)}</span></div>`;
@@ -103,14 +113,63 @@ function renderPriceSuggestion(line, index) {
   </div>`;
 }
 
-function showPortal(user) {
+async function loadQuoteData(userId) {
+  const [catalogResult, settingsResult] = await Promise.all([
+    authClient.from('quote_catalog')
+      .select('id,modelo,gramaje,corte,color,talla,costo')
+      .order('modelo')
+      .order('gramaje')
+      .order('corte')
+      .order('color')
+      .order('talla'),
+    authClient.from('quote_pricing_settings')
+      .select('dtf_meter_cost,roll_width_cm,waste_percent,commission_percent,margin_percent,labor_cost,packaging_cost,other_cost')
+      .eq('id', 1)
+      .single(),
+  ]);
+  if (catalogResult.error) throw new Error(`No se pudo cargar el catálogo de costos: ${catalogResult.error.message}`);
+  if (settingsResult.error) throw new Error(`No se pudo cargar la configuración de cotización: ${settingsResult.error.message}`);
+
+  const catalog = normalizeQuoteCatalog(catalogResult.data);
+  if (!catalog.length) throw new Error('El catálogo de cotización está vacío. Solicita al administrador que cargue las variantes.');
+  const settings = normalizePricingSettings(settingsResult.data);
+  if (activeUserId !== userId) return;
+  quoteCatalog = catalog;
+  pricingSettings = settings;
+  loadedUserId = userId;
+}
+
+async function showPortal(user) {
   $('#configView').hidden = true;
   $('#authView').hidden = true;
   $('#portalView').hidden = false;
+  activeUserId = user.id;
   const email = user.email || 'Personal autorizado';
-  const needsRender = $('#signedInEmail').textContent !== email;
   $('#signedInEmail').textContent = email;
-  if (needsRender) renderView();
+  if (loadedUserId === user.id) return;
+
+  $('#appContent').innerHTML = '<section class="notice">Cargando catálogo de cotizaciones...</section>';
+  setMessage($('#appMessage'), '');
+  if (!quoteDataPromise || quoteDataPromiseUserId !== user.id) {
+    quoteDataPromiseUserId = user.id;
+    quoteDataPromise = loadQuoteData(user.id).finally(() => {
+      if (quoteDataPromiseUserId === user.id) {
+        quoteDataPromise = null;
+        quoteDataPromiseUserId = null;
+      }
+    });
+  }
+  try {
+    await quoteDataPromise;
+    if (activeUserId === user.id && loadedUserId === user.id) {
+      activeView = 'quotes';
+      renderView();
+    }
+  } catch (error) {
+    if (activeUserId !== user.id) return;
+    $('#appContent').innerHTML = `<section class="notice"><b>No se pudieron cargar las cotizaciones.</b><br>${escapeHtml(error.message)}<br>Verifica la configuración de Supabase y los permisos de lectura.</section>`;
+    setMessage($('#appMessage'), error.message, 'error');
+  }
 }
 
 function makeDesignCard(design, lineIndex, designIndex) {
@@ -126,11 +185,12 @@ function makeLineCard(line, index) {
   return `<article class="line-card" data-line-card="${index}">
     <div class="line-heading"><h3>Producto ${index + 1}</h3>${index > 0 ? `<button class="button subtle" type="button" data-action="removeLine" data-line="${index}">Quitar producto</button>` : ''}</div>
     <div class="form-grid">
-      <label class="wide">Producto o descripción<input class="line-description" value="${escapeHtml(line.description)}" required placeholder="Polo estampado personalizado"></label>
-      <label>Color<input class="line-color" value="${escapeHtml(line.color)}" placeholder="Negro"></label>
-      <label>Talla<input class="line-size" value="${escapeHtml(line.size)}" placeholder="M"></label>
+      <label class="wide">Variante del polo<select class="line-variant" required>
+        <option value="">Selecciona modelo, gramaje, corte, color y talla</option>
+        ${quoteCatalog.map((variant) => `<option value="${escapeHtml(variant.id)}" ${variant.id === line.variantId ? 'selected' : ''}>${escapeHtml(formatVariantLabel(variant))}</option>`).join('')}
+      </select></label>
+      <label class="wide">Detalle adicional (opcional)<input class="line-description" value="${escapeHtml(line.detail || '')}" placeholder="Logo frontal, pedido especial"></label>
       <label>Cantidad<input class="line-quantity" type="number" min="1" step="1" value="${escapeHtml(line.quantity)}" required></label>
-      <label>Costo base del polo (S/)<input class="line-cost" type="number" min="0" step="0.01" value="${escapeHtml(line.poloCost)}" placeholder="Ej. 18.00"></label>
       <label>Precio unitario (S/)<input class="line-price" type="number" min="0" step="0.01" value="${escapeHtml(line.unitPrice)}" required></label>
     </div>
     <div class="design-heading"><b>Diseños DTF</b><button class="button subtle" type="button" data-action="addDesign" data-line="${index}">Agregar diseño</button></div>
@@ -139,65 +199,62 @@ function makeLineCard(line, index) {
   </article>`;
 }
 
-function renderEntryView(kind) {
-  const draft = kind === 'quotes' ? quoteDraft : saleDraft;
-  const isQuote = kind === 'quotes';
-  const title = isQuote ? 'Crear cotización' : 'Crear comprobante de venta rápida';
+function renderEntryView() {
+  const draft = quoteDraft;
   return `<section class="panel">
-    <div class="section-title"><div><p class="eyebrow">${isQuote ? 'Propuesta comercial' : 'Comprobante interno'}</p><h1>${title}</h1></div><span class="manual-badge">Ingreso manual · sin inventario</span></div>
-    <p class="muted">${isQuote
-      ? 'Ingresa el costo base y las medidas DTF para obtener un precio sugerido. El portal no consulta el inventario.'
-      : 'Genera un comprobante PDF manual. No registra ventas ni modifica existencias del sistema de escritorio.'}</p>
-    <form id="${kind}Form" novalidate>
+    <div class="section-title"><div><p class="eyebrow">Propuesta comercial</p><h1>Crear cotización</h1></div><span class="manual-badge">Catálogo de costos · sin existencias</span></div>
+    <p class="muted">Selecciona la variante, agrega las medidas de los diseños DTF y usa el precio sugerido para preparar la cotización.</p>
+    <form id="quotesForm" novalidate>
       <div class="form-grid header-fields">
-        <label>${isQuote ? 'Cliente / empresa' : 'Cliente'}<input class="header-client" value="${escapeHtml(draft.client)}" placeholder="Nombre del cliente" ${isQuote ? 'required' : ''}></label>
+        <label>Cliente / empresa<input class="header-client" value="${escapeHtml(draft.client)}" placeholder="Nombre del cliente" required></label>
         <label>Fecha<input class="header-date" type="date" value="${escapeHtml(draft.date)}" required></label>
-        ${isQuote
-          ? '<label>Vigencia (días)<input class="header-validity" type="number" min="1" step="1" value="' + escapeHtml(draft.validity) + '" required></label>'
-          : `<label>Estado de pago<select class="header-payment">${['Pendiente', 'Pagado'].map(status => `<option ${status === draft.payment ? 'selected' : ''}>${status}</option>`).join('')}</select></label>`}
+        <label>Vigencia (días)<input class="header-validity" type="number" min="1" step="1" value="${escapeHtml(draft.validity)}" required></label>
       </div>
       ${renderPricingSettings(pricingSettings)}
       <div class="line-list">${draft.lines.map(makeLineCard).join('')}</div>
       <div class="actions">
-        <button class="button secondary" type="button" data-action="addLine" data-kind="${kind}">Agregar producto</button>
-        <button class="button primary" type="button" data-action="${isQuote ? 'printQuote' : 'printSale'}">${isQuote ? 'Generar cotización PDF' : 'Generar comprobante PDF'}</button>
+        <button class="button secondary" type="button" data-action="addLine">Agregar producto</button>
+        <button class="button primary" type="button" data-action="printQuote">Generar cotización PDF</button>
       </div>
     </form>
   </section>
-  <aside class="notice"><b>Privacidad:</b> los datos y costos ingresados solo se calculan en esta sesión. No hay catálogo, historial compartido ni conexión al inventario; el PDF muestra precios de venta, no el desglose de costos.</aside>`;
+  <aside class="notice"><b>Alcance:</b> el portal lee solo el catálogo de costos autorizado para cotizar. No consulta existencias, no registra ventas ni guarda el historial; el PDF muestra precios de venta, no el desglose de costos.</aside>`;
 }
 
-function readForm(kind) {
-  const isQuote = kind === 'quotes';
-  const form = $(`#${kind}Form`);
-  const draft = isQuote ? quoteDraft : saleDraft;
-  pricingSettings = {
-    ...defaultPricingSettings,
-    ...Object.fromEntries($$('.pricing-field', form).map((field) => [field.dataset.pricing, field.value])),
-  };
+function readForm() {
+  const form = $('#quotesForm');
+  const draft = quoteDraft;
   draft.client = $('.header-client', form).value.trim();
   draft.date = $('.header-date', form).value;
-  if (isQuote) draft.validity = $('.header-validity', form).value;
-  else draft.payment = $('.header-payment', form).value;
-  draft.lines = $$('.line-card', form).map((card) => ({
-    description: $('.line-description', card).value,
-    color: $('.line-color', card).value,
-    size: $('.line-size', card).value,
-    quantity: $('.line-quantity', card).value,
-    poloCost: $('.line-cost', card).value,
-    unitPrice: $('.line-price', card).value,
-    designs: $$('.design-card', card).map((design) => ({
-      name: $('.design-name', design).value,
-      width: $('.design-width', design).value,
-      height: $('.design-height', design).value,
-    })),
-  }));
+  draft.validity = $('.header-validity', form).value;
+  draft.lines = $$('.line-card', form).map((card) => {
+    const variantId = $('.line-variant', card).value;
+    const variant = quoteCatalog.find((item) => item.id === variantId);
+    const detail = $('.line-description', card).value.trim();
+    return {
+      variantId,
+      detail,
+      description: variant
+        ? [variant.modelo, variant.gramaje, `Corte ${variant.corte}`, detail].filter(Boolean).join(' · ')
+        : detail,
+      color: variant ? variant.color : '',
+      size: variant ? variant.talla : '',
+      quantity: $('.line-quantity', card).value,
+      poloCost: variant ? String(variant.costo) : '',
+      unitPrice: $('.line-price', card).value,
+      designs: $$('.design-card', card).map((design) => ({
+        name: $('.design-name', design).value,
+        width: $('.design-width', design).value,
+        height: $('.design-height', design).value,
+      })),
+    };
+  });
   return draft;
 }
 
-function refreshPriceSuggestions(kind, target) {
-  const draft = readForm(kind);
-  const form = $(`#${kind}Form`);
+function refreshPriceSuggestions(target) {
+  const draft = readForm();
+  const form = $('#quotesForm');
   const changedLine = target.closest('.line-card');
   const cards = changedLine ? [changedLine] : $$('.line-card', form);
   cards.forEach((card) => {
@@ -206,12 +263,12 @@ function refreshPriceSuggestions(kind, target) {
   });
 }
 
-function validateHeader(draft, kind) {
-  if (kind === 'quotes' && !draft.client) throw new Error('Escribe el nombre del cliente para la cotización.');
+function validateHeader(draft) {
+  if (!draft.client) throw new Error('Escribe el nombre del cliente para la cotización.');
   if (!draft.date || Number.isNaN(new Date(`${draft.date}T00:00:00`).getTime())) {
     throw new Error('Selecciona una fecha válida.');
   }
-  if (kind === 'quotes' && (!Number.isInteger(Number(draft.validity)) || Number(draft.validity) < 1)) {
+  if (!Number.isInteger(Number(draft.validity)) || Number(draft.validity) < 1) {
     throw new Error('La vigencia debe ser un número entero de al menos un día.');
   }
 }
@@ -248,8 +305,10 @@ function documentLineRows(lines) {
 
 function generateQuote() {
   try {
-    const draft = readForm('quotes');
-    validateHeader(draft, 'quotes');
+    const draft = readForm();
+    validateHeader(draft);
+    const missingVariant = draft.lines.findIndex((line) => !line.variantId);
+    if (missingVariant !== -1) throw new Error(`Selecciona una variante del catálogo para el producto ${missingVariant + 1}.`);
     const lines = normalizeLines(draft.lines);
     const summary = summarizeLines(lines);
     const content = `<header><h1>QUE TAL POLO</h1><div>Cotización comercial</div></header>
@@ -260,25 +319,6 @@ function generateQuote() {
       <footer>Pedidos y consultas · WhatsApp ${businessPhone}</footer>`;
     printDocument(`Cotización · ${draft.client}`, content);
     setMessage($('#appMessage'), 'Cotización lista para imprimir o guardar como PDF.', 'success');
-  } catch (error) {
-    setMessage($('#appMessage'), error.message, 'error');
-  }
-}
-
-function generateSaleReceipt() {
-  try {
-    const draft = readForm('quickSales');
-    validateHeader(draft, 'quickSales');
-    const lines = normalizeLines(draft.lines);
-    const summary = summarizeLines(lines);
-    const content = `<header><h1>QUE TAL POLO</h1><div>Comprobante interno de venta</div><small>No reemplaza una boleta electrónica tributaria</small></header>
-      <div class="meta"><span><b>Fecha:</b> ${escapeHtml(draft.date)}</span><span><b>Cliente:</b> ${escapeHtml(draft.client || 'Venta general')}</span><span><b>Pago:</b> ${escapeHtml(draft.payment)}</span></div>
-      <table><thead><tr><th>#</th><th>Producto / diseño</th><th class="number">Cantidad</th><th class="number">Precio unitario</th><th class="number">Importe</th></tr></thead><tbody>${documentLineRows(lines)}</tbody></table>
-      <div class="meta"><span><b>Total de unidades:</b> ${summary.quantity}</span><span><b>Total:</b> ${formatMoney(summary.total)}</span></div>
-      <p class="note">Comprobante generado desde el portal. No se guarda en el historial de ventas ni actualiza existencias del inventario de escritorio.</p>
-      <footer>Contacto: ${businessPhone}<br>Gracias por tu compra</footer>`;
-    printDocument('Comprobante interno de venta', content);
-    setMessage($('#appMessage'), 'Comprobante listo para imprimir o guardar como PDF.', 'success');
   } catch (error) {
     setMessage($('#appMessage'), error.message, 'error');
   }
@@ -340,17 +380,17 @@ function renderView() {
   });
   const content = $('#appContent');
   if (activeView === 'preview') content.innerHTML = renderPreview();
-  else content.innerHTML = renderEntryView(activeView);
+  else content.innerHTML = renderEntryView();
   setMessage($('#appMessage'), '');
 }
 
-function changeLineCollection(kind, action, lineIndex, designIndex) {
-  const draft = kind === 'quotes' ? quoteDraft : saleDraft;
+function changeLineCollection(action, lineIndex, designIndex) {
+  const draft = quoteDraft;
   if (action === 'addLine') {
-    readForm(kind);
+    readForm();
     draft.lines.push(emptyLine());
   } else {
-    readForm(kind);
+    readForm();
     const line = draft.lines[lineIndex];
     if (!line) return;
     if (action === 'removeLine') {
@@ -389,8 +429,7 @@ function handleAction(event) {
     return;
   }
   if (action === 'applySuggestedPrice') {
-    const kind = activeView;
-    const draft = readForm(kind);
+    const draft = readForm();
     const index = Number(button.dataset.line);
     const line = draft.lines[index];
     if (!line) return;
@@ -405,12 +444,10 @@ function handleAction(event) {
     return;
   }
   if (['addLine', 'removeLine', 'addDesign', 'removeDesign'].includes(action)) {
-    const kind = button.dataset.kind || (activeView === 'quickSales' ? 'quickSales' : 'quotes');
-    changeLineCollection(kind, action, Number(button.dataset.line), Number(button.dataset.design));
+    changeLineCollection(action, Number(button.dataset.line), Number(button.dataset.design));
     return;
   }
   if (action === 'printQuote') generateQuote();
-  if (action === 'printSale') generateSaleReceipt();
 }
 
 async function initialize() {
@@ -425,11 +462,11 @@ async function initialize() {
     });
     const { data, error } = await authClient.auth.getSession();
     if (error) throw error;
-    if (data.session) showPortal(data.session.user);
+    if (data.session) void showPortal(data.session.user);
     else showLogin();
 
     authClient.auth.onAuthStateChange((_event, session) => {
-      if (session) showPortal(session.user);
+      if (session) void showPortal(session.user);
       else showLogin();
     });
   } catch (error) {
@@ -462,7 +499,7 @@ $('#loginForm').addEventListener('submit', async (event) => {
 $('#portalView').addEventListener('click', (event) => {
   const tab = event.target.closest('[data-view]');
   if (tab) {
-    if (activeView === 'quotes' || activeView === 'quickSales') readForm(activeView);
+    if (activeView === 'quotes') readForm();
     activeView = tab.dataset.view;
     renderView();
     return;
@@ -471,9 +508,19 @@ $('#portalView').addEventListener('click', (event) => {
 });
 
 $('#portalView').addEventListener('input', (event) => {
-  if (!['quotes', 'quickSales'].includes(activeView)) return;
-  if (!event.target.matches('.pricing-field, .line-cost, .design-width, .design-height')) return;
-  refreshPriceSuggestions(activeView, event.target);
+  if (activeView !== 'quotes') return;
+  if (!event.target.matches('.design-width, .design-height')) return;
+  refreshPriceSuggestions(event.target);
+});
+
+$('#portalView').addEventListener('change', (event) => {
+  if (activeView !== 'quotes' || !event.target.matches('.line-variant')) return;
+  const select = event.target;
+  const card = select.closest('.line-card');
+  const index = Number(card.dataset.lineCard);
+  if (quoteDraft.lines[index]?.variantId !== select.value) $('.line-price', card).value = '';
+  const draft = readForm();
+  $('.price-suggestion', card).outerHTML = renderPriceSuggestion(draft.lines[index], index);
 });
 
 initialize();

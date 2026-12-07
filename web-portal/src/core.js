@@ -24,17 +24,6 @@ export const dtfSizeReference = [
   { size: 'L', width: 30, height: 38 },
 ];
 
-export const defaultPricingSettings = Object.freeze({
-  dtfMeterCost: '18',
-  rollWidth: '58',
-  wastePercent: '3',
-  commissionPercent: '3.5',
-  marginPercent: '40',
-  laborCost: '0',
-  packagingCost: '0',
-  otherCost: '0',
-});
-
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
     '&': '&amp;',
@@ -45,7 +34,69 @@ export function escapeHtml(value) {
   })[character]);
 }
 
-export function calculateSuggestedPrice(line, settings = defaultPricingSettings) {
+export function normalizeQuoteCatalog(rows) {
+  if (!Array.isArray(rows)) throw new Error('El catálogo de cotizaciones no tiene un formato válido.');
+  const seen = new Set();
+  return rows.map((row, index) => {
+    const variant = {
+      id: String(row.id ?? '').trim(),
+      modelo: String(row.modelo ?? '').trim(),
+      gramaje: String(row.gramaje ?? '').trim(),
+      corte: String(row.corte ?? '').trim(),
+      color: String(row.color ?? '').trim(),
+      talla: String(row.talla ?? '').trim(),
+      costo: Number(row.costo),
+    };
+    if (!variant.id || !variant.modelo || !variant.gramaje || !variant.corte || !variant.color || !variant.talla) {
+      throw new Error(`La variante ${index + 1} del catálogo tiene campos vacíos.`);
+    }
+    if (!Number.isFinite(variant.costo) || variant.costo < 0) {
+      throw new Error(`El costo de la variante ${index + 1} no es válido.`);
+    }
+    const key = [variant.modelo, variant.gramaje, variant.corte, variant.color, variant.talla]
+      .map((value) => value.toLocaleLowerCase().trim())
+      .join('\u0000');
+    if (seen.has(key)) throw new Error(`El catálogo contiene una variante duplicada: ${formatVariantLabel(variant)}.`);
+    seen.add(key);
+    return variant;
+  });
+}
+
+export function formatVariantLabel(variant) {
+  return [
+    variant.modelo,
+    variant.gramaje,
+    `Corte ${variant.corte}`,
+    variant.color,
+    `Talla ${variant.talla}`,
+  ].filter(Boolean).join(' · ');
+}
+
+export function normalizePricingSettings(row) {
+  if (!row || typeof row !== 'object') throw new Error('Falta la configuración de precios para cotizar.');
+  const settings = {
+    dtfMeterCost: Number(row.dtf_meter_cost),
+    rollWidth: Number(row.roll_width_cm),
+    wastePercent: Number(row.waste_percent),
+    commissionPercent: Number(row.commission_percent),
+    marginPercent: Number(row.margin_percent),
+    laborCost: Number(row.labor_cost),
+    packagingCost: Number(row.packaging_cost),
+    otherCost: Number(row.other_cost),
+  };
+  for (const [field, value] of Object.entries(settings)) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new Error(`El parámetro ${field} de la configuración de precios no es válido.`);
+    }
+  }
+  if (settings.rollWidth <= 0) throw new Error('El ancho del rollo DTF debe ser mayor a cero.');
+  if (settings.marginPercent + settings.commissionPercent >= 100) {
+    throw new Error('El margen y la comisión/impuesto deben sumar menos de 100%.');
+  }
+  return settings;
+}
+
+export function calculateSuggestedPrice(line, settings) {
   const invalid = (message) => ({ valid: false, message });
   const values = {};
   const fields = {

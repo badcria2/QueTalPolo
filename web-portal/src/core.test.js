@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateSuggestedPrice,
-  defaultPricingSettings,
+  formatVariantLabel,
   garmentMeasurements,
+  normalizePricingSettings,
+  normalizeQuoteCatalog,
   normalizeLines,
   summarizeLines,
   escapeHtml,
@@ -25,37 +27,93 @@ test('rejects invalid quote quantities, prices, and incomplete design dimensions
 });
 
 test('suggests a sale price using desktop DTF, waste, margin, and commission rules', () => {
+  const settings = {
+    dtfMeterCost: 10,
+    rollWidth: 50,
+    wastePercent: 0,
+    commissionPercent: 0,
+    marginPercent: 25,
+    laborCost: 2,
+    packagingCost: 1.5,
+    otherCost: 0.5,
+  };
   const result = calculateSuggestedPrice({
     poloCost: '18',
     designs: [{ width: '14', height: '14' }, { width: '10', height: '20' }],
-  }, {
-    ...defaultPricingSettings,
-    laborCost: '2',
-    packagingCost: '1.5',
-    otherCost: '0.5',
-  });
+  }, settings);
 
   assert.equal(result.valid, true);
-  assert.ok(Math.abs(result.dtfCost - 1.2658344827586208) < 1e-10);
-  assert.ok(Math.abs(result.unitCost - 23.26583448275862) < 1e-10);
-  assert.equal(result.unitPrice, 41.2);
-  assert.ok(Math.abs(result.profit - 16.492165517241382) < 1e-10);
+  assert.ok(Math.abs(result.dtfCost - 0.792) < 1e-10);
+  assert.ok(Math.abs(result.unitCost - 22.792) < 1e-10);
+  assert.equal(result.unitPrice, 30.4);
+  assert.ok(Math.abs(result.profit - 7.608) < 1e-10);
 });
 
 test('does not suggest a price when design measurements or margin inputs are invalid', () => {
+  const settings = {
+    dtfMeterCost: 10,
+    rollWidth: 50,
+    wastePercent: 0,
+    commissionPercent: 0,
+    marginPercent: 25,
+    laborCost: 2,
+    packagingCost: 1.5,
+    otherCost: 0.5,
+  };
   const incompleteDesign = calculateSuggestedPrice({
     poloCost: '18',
     designs: [{ width: '', height: '14' }],
-  }, defaultPricingSettings);
+  }, settings);
   const excessiveMargin = calculateSuggestedPrice({
     poloCost: '18',
     designs: [],
-  }, { ...defaultPricingSettings, marginPercent: '96.5' });
+  }, { ...settings, commissionPercent: 1, marginPercent: 99 });
 
   assert.equal(incompleteDesign.valid, false);
   assert.match(incompleteDesign.message, /diseño 1/);
   assert.equal(excessiveMargin.valid, false);
   assert.match(excessiveMargin.message, /sumar menos de 100/);
+});
+
+test('validates quote variants and uses all product attributes in their label', () => {
+  const rows = normalizeQuoteCatalog([
+    { id: 'one', modelo: 'Polo normal', gramaje: '20/1', corte: 'Normal', color: 'Negro', talla: 'M', costo: '15.00' },
+    { id: 'two', modelo: 'Polo normal', gramaje: '20/1', corte: 'Normal', color: 'Negro', talla: 'L', costo: '16.00' },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(formatVariantLabel(rows[0]), 'Polo normal · 20/1 · Corte Normal · Negro · Talla M');
+  assert.throws(() => normalizeQuoteCatalog([
+    rows[0],
+    { ...rows[0], id: 'duplicate', modelo: 'POLO NORMAL', color: 'negro' },
+  ]), /duplicada/);
+  assert.throws(() => normalizeQuoteCatalog([
+    { ...rows[0], costo: -1 },
+  ]), /costo/);
+});
+
+test('maps and validates pricing settings fetched from Supabase', () => {
+  const settings = normalizePricingSettings({
+    dtf_meter_cost: '10',
+    roll_width_cm: '50',
+    waste_percent: '2',
+    commission_percent: '1',
+    margin_percent: '25',
+    labor_cost: '2',
+    packaging_cost: '1',
+    other_cost: '0',
+  });
+  assert.equal(settings.dtfMeterCost, 10);
+  assert.equal(settings.rollWidth, 50);
+  assert.throws(() => normalizePricingSettings({
+    dtf_meter_cost: '10',
+    roll_width_cm: '0',
+    waste_percent: '2',
+    commission_percent: '1',
+    margin_percent: '25',
+    labor_cost: '2',
+    packaging_cost: '1',
+    other_cost: '0',
+  }), /ancho del rollo/);
 });
 
 test('keeps the provided adult garment measurements by cut', () => {
