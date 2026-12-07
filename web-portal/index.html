@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#14213d">
+    <title>Que tal Polo · Portal del personal</title>
+  </head>
+  <body>
+    <div class="page-glow" aria-hidden="true"></div>
+    <main class="shell">
+      <section id="configView" class="auth-card" hidden>
+        <div class="brand-mark">QP</div>
+        <p class="eyebrow">Configuración pendiente</p>
+        <h1>Conecta el acceso seguro</h1>
+        <p class="muted">Faltan las variables de Supabase Auth. Configura la URL del proyecto y la clave pública en Vercel para habilitar el acceso del personal.</p>
+      </section>
+
+      <section id="authView" class="auth-card" hidden>
+        <div class="brand-mark">QP</div>
+        <p class="eyebrow">Portal privado del personal</p>
+        <h1>Que tal Polo</h1>
+        <p class="muted">Inicia sesión con la cuenta individual que te asignó el administrador.</p>
+        <form id="loginForm" class="stack">
+          <label>Correo de trabajo<input id="loginEmail" type="email" autocomplete="username" required></label>
+          <label>Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+          <button class="button primary" type="submit">Iniciar sesión</button>
+        </form>
+        <p id="authMessage" class="message" role="status" aria-live="polite"></p>
+        <p class="privacy-note">Acceso por invitación. El portal no muestra existencias ni costos del inventario.</p>
+      </section>
+
+      <section id="portalView" hidden>
+        <header class="topbar">
+          <a class="brand" href="#" aria-label="Que tal Polo inicio">
+            <span class="brand-mark">QP</span>
+            <span><b>Que tal Polo</b><small>Portal del personal</small></span>
+          </a>
+          <div class="account">
+            <span id="signedInEmail" class="account-email"></span>
+            <button id="signOutButton" class="button secondary" type="button" data-action="signOut">Cerrar sesión</button>
+          </div>
+        </header>
+        <nav class="tabs" aria-label="Módulos del portal">
+          <button type="button" class="tab-button active" data-view="quotes">Cotizaciones</button>
+          <button type="button" class="tab-button" data-view="quickSales">Venta rápida</button>
+          <button type="button" class="tab-button" data-view="preview">Preview</button>
+        </nav>
+        <div id="appMessage" class="message" role="status" aria-live="polite"></div>
+        <div id="appContent"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
