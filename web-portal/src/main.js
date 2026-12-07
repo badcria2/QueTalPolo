@@ -23,6 +23,7 @@ let activeView = 'quotes';
 let selectedCut = 'Normal';
 let selectedSize = 'M';
 let pricingSettings = null;
+let pricingDefaults = null;
 let quoteCatalog = [];
 let quoteDraft = newDraft();
 let activeUserId = null;
@@ -58,6 +59,7 @@ function showLogin(message = '') {
   quoteDraft = newDraft();
   quoteCatalog = [];
   pricingSettings = null;
+  pricingDefaults = null;
   activeUserId = null;
   loadedUserId = null;
   activeView = 'quotes';
@@ -71,20 +73,21 @@ function showLogin(message = '') {
 }
 
 function renderPricingSettings(settings) {
-  const rows = [
-    ['Costo DTF por metro', formatMoney(settings.dtfMeterCost)],
-    ['Ancho del rollo DTF', `${settings.rollWidth} cm`],
-    ['Merma', `${settings.wastePercent}%`],
-    ['Comisión e impuesto', `${settings.commissionPercent}%`],
-    ['Margen', `${settings.marginPercent}%`],
-    ['Mano de obra por polo', formatMoney(settings.laborCost)],
-    ['Empaque por polo', formatMoney(settings.packagingCost)],
-    ['Otros costos por polo', formatMoney(settings.otherCost)],
+  const fields = [
+    ['dtfMeterCost', 'Costo DTF por metro (S/)', '0.01', '0'],
+    ['rollWidth', 'Ancho del rollo DTF (cm)', '0.1', '0.1'],
+    ['wastePercent', 'Merma (%)', '0.1', '0'],
+    ['commissionPercent', 'Comisión / impuesto (%)', '0.1', '0'],
+    ['marginPercent', 'Margen (%)', '0.1', '0'],
+    ['laborCost', 'Mano de obra por polo (S/)', '0.01', '0'],
+    ['packagingCost', 'Empaque por polo (S/)', '0.01', '0'],
+    ['otherCost', 'Otros costos por polo (S/)', '0.01', '0'],
   ];
   return `<div class="pricing-panel">
-    <h2>Cálculo del precio sugerido</h2>
-    <p class="muted">El cálculo usa los parámetros autorizados por el administrador y el costo de la variante seleccionada.</p>
-    <div class="price-breakdown">${rows.map(([label, value]) => `<span>${label}<b>${escapeHtml(value)}</b></span>`).join('')}</div>
+    <h2>Parámetros de esta cotización</h2>
+    <p class="muted">Puedes ajustar estos valores; solo afectan los precios de esta sesión y no modifican la configuración compartida.</p>
+    <div class="form-grid">${fields.map(([key, label, step, min]) => `<label>${label}<input class="pricing-field" data-pricing="${key}" type="number" min="${min}" step="${step}" value="${escapeHtml(settings[key])}" required></label>`).join('')}</div>
+    <button class="button subtle pricing-reset" type="button" data-action="resetPricingSettings">Restablecer valores originales</button>
   </div>`;
 }
 
@@ -135,7 +138,8 @@ async function loadQuoteData(userId) {
   const settings = normalizePricingSettings(settingsResult.data);
   if (activeUserId !== userId) return;
   quoteCatalog = catalog;
-  pricingSettings = settings;
+  pricingDefaults = { ...settings };
+  pricingSettings = { ...settings };
   loadedUserId = userId;
 }
 
@@ -224,6 +228,10 @@ function renderEntryView() {
 function readForm() {
   const form = $('#quotesForm');
   const draft = quoteDraft;
+  pricingSettings = {
+    ...pricingSettings,
+    ...Object.fromEntries($$('.pricing-field', form).map((field) => [field.dataset.pricing, field.value])),
+  };
   draft.client = $('.header-client', form).value.trim();
   draft.date = $('.header-date', form).value;
   draft.validity = $('.header-validity', form).value;
@@ -337,13 +345,26 @@ function renderPreview() {
       <div><span class="field-title">Talla · ${selectedCut}</span><div class="choice-row">${sizes.map((item) => `<button class="choice-button ${item.size === selected.size ? 'selected' : ''}" type="button" data-action="selectSize" data-size="${item.size}" aria-pressed="${item.size === selected.size}">${item.size}</button>`).join('')}</div></div>
     </div>
     <div class="preview-hero"><div class="preview-art">
-      <svg viewBox="0 0 600 440" role="img" aria-label="Diagrama referencial de polera con medidas de ancho, largo de prenda y largo de manga">
-        <defs><linearGradient id="shirtFill" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#e8edf4"/></linearGradient><marker id="measureArrow" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="#c99a18"/></marker></defs>
-        <path d="M166 50 204 31q26 30 52 0l38 19 82 44-37 65-38-20v215H159V139l-38 20-37-65z" fill="url(#shirtFill)" stroke="#697386" stroke-width="4" stroke-linejoin="round"/>
-        <path d="M204 31q2 40 26 45 24-5 26-45" fill="none" stroke="#697386" stroke-width="4"/><path d="M159 139v215m144-215v215M121 159l18-29m180 29-18-29" fill="none" stroke="#c1c9d5" stroke-width="2"/>
-        <line x1="166" y1="285" x2="296" y2="285" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
-        <line x1="323" y1="143" x2="323" y2="350" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
-        <line x1="112" y1="117" x2="157" y2="151" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
+      <svg viewBox="0 0 600 440" role="img" aria-label="Ilustración referencial de polo con cuello redondo, costuras, área de estampado y medidas">
+        <defs>
+          <linearGradient id="shirtFill" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".58" stop-color="#f3f5f8"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+          <linearGradient id="collarFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#d8e0ea"/><stop offset="1" stop-color="#f8fafc"/></linearGradient>
+          <marker id="measureArrow" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="#c99a18"/></marker>
+          <path id="shirtShape" d="M201 54 229 39q11 19 27 19t27-19l28 15 61 37-25 63-28-13v210q-63 18-126 0V141l-28 13-25-63z"/>
+        </defs>
+        <ellipse cx="256" cy="374" rx="128" ry="13" fill="#14213d" opacity=".08"/>
+        <use href="#shirtShape" transform="translate(6 8)" fill="#14213d" opacity=".08"/>
+        <use href="#shirtShape" fill="url(#shirtFill)" stroke="#65758b" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M229 40q11 37 27 37t27-37" fill="url(#collarFill)" stroke="#65758b" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M235 47q8 20 21 20t21-20" fill="none" stroke="#b8c2d0" stroke-width="1.5"/>
+        <path d="M202 59 228 86m82-27-26 27M148 97l21 46m195-46-21 46" fill="none" stroke="#b9c3d0" stroke-width="1.5"/>
+        <path d="M201 145v200m110-200v200M194 344q62 15 124 0" fill="none" stroke="#c2cad5" stroke-width="1.5" stroke-dasharray="3 4"/>
+        <path d="M141 143q14 11 28 8m202-8q-14 11-28 8" fill="none" stroke="#9ca9ba" stroke-width="2"/>
+        <rect x="218" y="151" width="76" height="100" rx="7" fill="#c99a18" fill-opacity=".07" stroke="#c99a18" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <text x="256" y="169" text-anchor="middle" fill="#85610b" font-size="8" font-family="system-ui,sans-serif" font-weight="800" letter-spacing=".08em">ÁREA DTF</text>
+        <line x1="194" y1="281" x2="318" y2="281" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
+        <line x1="338" y1="143" x2="338" y2="350" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
+        <line x1="141" y1="111" x2="186" y2="148" stroke="#c99a18" stroke-width="2" marker-start="url(#measureArrow)" marker-end="url(#measureArrow)"/>
         <text x="385" y="120" fill="#6f5310" font-size="13" font-family="system-ui,sans-serif" font-weight="700">ANCHO DE LA PRENDA</text><text x="385" y="146" fill="#14213d" font-size="21" font-family="system-ui,sans-serif" font-weight="800">${selected.width} cm</text>
         <text x="385" y="210" fill="#6f5310" font-size="13" font-family="system-ui,sans-serif" font-weight="700">LARGO DE LA PRENDA</text><text x="385" y="236" fill="#14213d" font-size="21" font-family="system-ui,sans-serif" font-weight="800">${selected.length} cm</text>
         <text x="385" y="300" fill="#6f5310" font-size="13" font-family="system-ui,sans-serif" font-weight="700">LARGO DE MANGA</text><text x="385" y="326" fill="#14213d" font-size="21" font-family="system-ui,sans-serif" font-weight="800">${selected.sleeve} cm</text>
@@ -438,6 +459,13 @@ function handleAction(event) {
       setMessage($('#appMessage'), result.message, 'error');
       return;
     }
+    if (action === 'resetPricingSettings') {
+      readForm();
+      pricingSettings = { ...pricingDefaults };
+      renderView();
+      setMessage($('#appMessage'), 'Se restablecieron los parámetros originales.', 'success');
+      return;
+    }
     line.unitPrice = String(result.unitPrice);
     renderView();
     setMessage($('#appMessage'), `Se aplicó el precio sugerido de ${formatMoney(result.unitPrice)}.`, 'success');
@@ -509,7 +537,7 @@ $('#portalView').addEventListener('click', (event) => {
 
 $('#portalView').addEventListener('input', (event) => {
   if (activeView !== 'quotes') return;
-  if (!event.target.matches('.design-width, .design-height')) return;
+  if (!event.target.matches('.pricing-field, .design-width, .design-height')) return;
   refreshPriceSuggestions(event.target);
 });
 

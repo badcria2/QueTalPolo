@@ -8,6 +8,7 @@ Portal independiente para que el personal prepare cotizaciones desde Vercel. No 
 - Las variantes de cotización se leen de `quote_catalog`, con solo modelo, gramaje, corte, color, talla y costo. Stock y precio del inventario no se importan ni se consultan.
 - El precio sugerido usa costo del polo + DTF por área con merma + mano de obra/empaque/otros; aplica margen y comisión/impuesto y redondea hacia arriba a S/ 0.10. El vendedor puede aplicar el sugerido o editar el precio de venta.
 - Los parámetros de cálculo se leen de `quote_pricing_settings`; no se fijan en el JavaScript del portal.
+- Cada vendedor puede ajustar los parámetros para el cálculo actual; los cambios no se guardan en Supabase ni alteran los valores compartidos. Se pueden restablecer a los valores originales.
 - Los usuarios autenticados pueden leer el catálogo y los parámetros para consultar el desglose. RLS no concede escritura a los vendedores; el administrador carga/actualiza los datos desde Supabase.
 - Cotizaciones se generan en el navegador para imprimir o guardar como PDF. No se guarda historial ni se envían borradores a una base de datos; el PDF muestra precios de venta, no el desglose.
 - El acceso del personal usa Supabase Auth. Crea cuentas desde el panel de Supabase y desactiva el registro público.

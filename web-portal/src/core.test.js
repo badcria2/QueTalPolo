@@ -75,6 +75,32 @@ test('does not suggest a price when design measurements or margin inputs are inv
   assert.match(excessiveMargin.message, /sumar menos de 100/);
 });
 
+test('uses seller-adjusted pricing settings in the suggested price', () => {
+  const line = { poloCost: '20', designs: [{ width: '14', height: '14' }] };
+  const savedSettings = {
+    dtfMeterCost: 10,
+    rollWidth: 50,
+    wastePercent: 0,
+    commissionPercent: 0,
+    marginPercent: 25,
+    laborCost: 0,
+    packagingCost: 0,
+    otherCost: 0,
+  };
+  const editedSettings = {
+    ...savedSettings,
+    wastePercent: 50,
+    commissionPercent: 5,
+    marginPercent: 40,
+  };
+
+  const original = calculateSuggestedPrice(line, savedSettings);
+  const adjusted = calculateSuggestedPrice(line, editedSettings);
+
+  assert.notEqual(adjusted.unitPrice, original.unitPrice);
+  assert.equal(adjusted.poloCost, original.poloCost);
+});
+
 test('validates quote variants and uses all product attributes in their label', () => {
   const rows = normalizeQuoteCatalog([
     { id: 'one', modelo: 'Polo normal', gramaje: '20/1', corte: 'Normal', color: 'Negro', talla: 'M', costo: '15.00' },

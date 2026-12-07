@@ -385,6 +385,10 @@ input::placeholder {
   margin-bottom: 13px;
 }
 
+.pricing-reset {
+  margin-top: 12px;
+}
+
 .line-card {
   padding: 16px;
   border: 1px solid var(--line);
