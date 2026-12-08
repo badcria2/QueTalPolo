@@ -449,6 +449,13 @@ function handleAction(event) {
     renderView();
     return;
   }
+  if (action === 'resetPricingSettings') {
+    readForm();
+    pricingSettings = { ...pricingDefaults };
+    renderView();
+    setMessage($('#appMessage'), 'Se restablecieron los parámetros originales.', 'success');
+    return;
+  }
   if (action === 'applySuggestedPrice') {
     const draft = readForm();
     const index = Number(button.dataset.line);
@@ -457,13 +464,6 @@ function handleAction(event) {
     const result = calculateSuggestedPrice(line, pricingSettings);
     if (!result.valid) {
       setMessage($('#appMessage'), result.message, 'error');
-      return;
-    }
-    if (action === 'resetPricingSettings') {
-      readForm();
-      pricingSettings = { ...pricingDefaults };
-      renderView();
-      setMessage($('#appMessage'), 'Se restablecieron los parámetros originales.', 'success');
       return;
     }
     line.unitPrice = String(result.unitPrice);
